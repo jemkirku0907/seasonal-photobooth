@@ -4,16 +4,19 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
   CameraOff,
+  Check,
   Film,
   Frame,
   Grid3X3,
   Hand,
-  Heart,
   Images,
   RefreshCw,
   RotateCcw,
+  Send,
   Sparkles,
   Timer,
+  Upload,
+  Users,
   Wand2,
   Zap,
   ZapOff,
@@ -25,21 +28,38 @@ import { useSeasonTheme } from "@/hooks/useSeasonTheme";
 import { soundEngine } from "@/lib/audio/soundEngine";
 import { drawFaceSticker } from "@/lib/effects/faceStickers";
 import {
-  composeCoupleHalfHeart,
+  composeCoupleTwoColumnStrip,
   composePhotoStrip,
+  createPartnerSessionFile,
   drawFrameOverlay,
-  drawHalfHeartGuide,
+  drawImageCover,
   loadImage,
+  parsePartnerSessionFile,
 } from "@/lib/effects/frames";
 import { AmbientParticleSystem } from "@/lib/effects/particles";
 import { getFilterById, getOrderedFilters } from "@/lib/filters";
 import { BoothMode } from "./LandingScreen";
 
+export type CoupleOrder = "left-first" | "alternate";
+
 export interface CoupleState {
-  leftShot: string | null;
-  rightShot: string | null;
+  leftShots: (string | null)[]; // 4 rows
+  rightShots: (string | null)[]; // 4 rows
+  order: CoupleOrder;
   activeSide: "left" | "right";
+  activeRow: number; // 0..3
   namesText: string;
+}
+
+export function createInitialCoupleState(namesText = ""): CoupleState {
+  return {
+    leftShots: [null, null, null, null],
+    rightShots: [null, null, null, null],
+    order: "left-first",
+    activeSide: "left",
+    activeRow: 0,
+    namesText,
+  };
 }
 
 interface CameraStudioProps {
@@ -67,6 +87,63 @@ const FRAME_LABELS: Record<string, string> = {
   "halloween-cobweb": "Cobweb",
 };
 
+function getNextCoupleSlot(
+  leftShots: (string | null)[],
+  rightShots: (string | null)[],
+  order: CoupleOrder,
+  currentSide: "left" | "right",
+  currentRow: number
+): { side: "left" | "right"; row: number } | null {
+  if (order === "alternate") {
+    // Sequence: L0, R0, L1, R1, L2, R2, L3, R3
+    const sequence: { side: "left" | "right"; row: number }[] = [];
+    for (let r = 0; r < 4; r++) {
+      sequence.push({ side: "left", row: r });
+      sequence.push({ side: "right", row: r });
+    }
+    const currIdx = sequence.findIndex(
+      (s) => s.side === currentSide && s.row === currentRow
+    );
+    for (let i = currIdx + 1; i < sequence.length; i++) {
+      const slot = sequence[i];
+      const val = slot.side === "left" ? leftShots[slot.row] : rightShots[slot.row];
+      if (!val) return slot;
+    }
+    for (let i = 0; i <= currIdx; i++) {
+      const slot = sequence[i];
+      const val = slot.side === "left" ? leftShots[slot.row] : rightShots[slot.row];
+      if (!val) return slot;
+    }
+    return null;
+  }
+
+  // "left-first": L0, L1, L2, L3, then R0, R1, R2, R3
+  const sequence: { side: "left" | "right"; row: number }[] = [
+    { side: "left", row: 0 },
+    { side: "left", row: 1 },
+    { side: "left", row: 2 },
+    { side: "left", row: 3 },
+    { side: "right", row: 0 },
+    { side: "right", row: 1 },
+    { side: "right", row: 2 },
+    { side: "right", row: 3 },
+  ];
+  const currIdx = sequence.findIndex(
+    (s) => s.side === currentSide && s.row === currentRow
+  );
+  for (let i = currIdx + 1; i < sequence.length; i++) {
+    const slot = sequence[i];
+    const val = slot.side === "left" ? leftShots[slot.row] : rightShots[slot.row];
+    if (!val) return slot;
+  }
+  for (let i = 0; i <= currIdx; i++) {
+    const slot = sequence[i];
+    const val = slot.side === "left" ? leftShots[slot.row] : rightShots[slot.row];
+    if (!val) return slot;
+  }
+  return null;
+}
+
 export function CameraStudio({
   mode,
   onChangeMode,
@@ -77,7 +154,7 @@ export function CameraStudio({
   latestPhotoThumb,
   onOpenGallery,
 }: CameraStudioProps) {
-  const { theme, effectIntensity } = useSeasonTheme();
+  const { theme, effectIntensity, setThemePreference } = useSeasonTheme();
   const {
     videoRef,
     isReady,
@@ -110,10 +187,12 @@ export function CameraStudio({
   const [isFlashing, setIsFlashing] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
   const [stripShots, setStripShots] = useState<string[]>([]);
+  const [partnerNotice, setPartnerNotice] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const particleSysRef = useRef<AmbientParticleSystem | null>(null);
-  const leftGuideImgRef = useRef<HTMLImageElement | null>(null);
+  const partnerImageRef = useRef<HTMLImageElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setSelectedFilterId(orderedFilters[0]?.id ?? "normal");
@@ -132,19 +211,31 @@ export function CameraStudio({
     );
   }, [theme, effectIntensity]);
 
+  // Preload the opposite side's captured photo for the current row in 2-Column Couple mode
+  const oppositeShotUrl =
+    mode === "couple"
+      ? coupleState.activeSide === "right"
+        ? coupleState.leftShots[coupleState.activeRow]
+        : coupleState.rightShots[coupleState.activeRow]
+      : null;
+
   useEffect(() => {
-    if (coupleState.leftShot) {
-      loadImage(coupleState.leftShot)
-        .then((img) => {
-          leftGuideImgRef.current = img;
-        })
-        .catch(() => {
-          leftGuideImgRef.current = null;
-        });
-    } else {
-      leftGuideImgRef.current = null;
+    if (!oppositeShotUrl) {
+      partnerImageRef.current = null;
+      return;
     }
-  }, [coupleState.leftShot]);
+    let cancelled = false;
+    loadImage(oppositeShotUrl)
+      .then((img) => {
+        if (!cancelled) partnerImageRef.current = img;
+      })
+      .catch(() => {
+        if (!cancelled) partnerImageRef.current = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [oppositeShotUrl]);
 
   const activeFaceSticker = useMemo(
     () => theme.faceStickers.find((s) => s.id === selectedFaceStickerId) ?? null,
@@ -165,13 +256,17 @@ export function CameraStudio({
     },
   });
 
-  const renderCompositeFrame = useCallback(
+  /**
+   * Renders the live video + filter + AR sticker + ambient particles into a target rect (dx, dy, dw, dh).
+   */
+  const renderCameraIntoRect = useCallback(
     (
       ctx: CanvasRenderingContext2D,
-      width: number,
-      height: number,
-      timeMs: number,
-      isExport: boolean
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number,
+      timeMs: number
     ) => {
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0) return;
@@ -179,7 +274,7 @@ export function CameraStudio({
       const filter = getFilterById(selectedFilterId);
 
       const vRatio = video.videoWidth / video.videoHeight;
-      const cRatio = width / height;
+      const cRatio = dw / dh;
       let sx = 0;
       let sy = 0;
       let sw = video.videoWidth;
@@ -193,57 +288,40 @@ export function CameraStudio({
       }
 
       ctx.save();
+      ctx.beginPath();
+      ctx.rect(dx, dy, dw, dh);
+      ctx.clip();
+      ctx.translate(dx, dy);
+
+      ctx.save();
       ctx.filter = filter.cssFilter;
       if (isMirrored) {
-        ctx.translate(width, 0);
+        ctx.translate(dw, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
       ctx.restore();
 
-      filter.overlay?.(ctx, width, height, timeMs);
+      filter.overlay?.(ctx, dw, dh, timeMs);
 
       const face = faceRef.current;
       if (activeFaceSticker && face) {
-        drawFaceSticker(ctx, activeFaceSticker, face, width, height);
+        drawFaceSticker(ctx, activeFaceSticker, face, dw, dh);
       }
 
       if (ambientEnabled) {
         const sparkleAnchor = face
-          ? { x: face.noseTip.x * width, y: face.noseTip.y * height }
+          ? { x: face.noseTip.x * dw, y: face.noseTip.y * dh }
           : null;
-        particleSysRef.current?.stepAndRender(ctx, width, height, timeMs, sparkleAnchor);
+        particleSysRef.current?.stepAndRender(ctx, dw, dh, timeMs, sparkleAnchor);
       }
 
-      if (mode === "solo" && selectedFrameId !== "none") {
-        drawFrameOverlay(ctx, selectedFrameId, width, height, theme);
-      }
-
-      if (!isExport && mode === "couple") {
-        drawHalfHeartGuide(
-          ctx,
-          width,
-          height,
-          coupleState.activeSide,
-          theme.heartStyle,
-          leftGuideImgRef.current
-        );
-      }
+      ctx.restore();
     },
-    [
-      videoRef,
-      selectedFilterId,
-      isMirrored,
-      faceRef,
-      activeFaceSticker,
-      ambientEnabled,
-      mode,
-      selectedFrameId,
-      theme,
-      coupleState.activeSide,
-    ]
+    [videoRef, selectedFilterId, isMirrored, faceRef, activeFaceSticker, ambientEnabled]
   );
 
+  // Live 30fps+ preview loop
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
@@ -256,24 +334,97 @@ export function CameraStudio({
         canvas.width = 960;
         canvas.height = 720;
       }
+
       if (isReady) {
-        renderCompositeFrame(ctx, canvas.width, canvas.height, timeMs, false);
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        if (mode === "couple") {
+          const halfW = w / 2;
+          const liveX = coupleState.activeSide === "left" ? 0 : halfW;
+          const otherX = coupleState.activeSide === "left" ? halfW : 0;
+
+          // Draw live camera in the active column half
+          renderCameraIntoRect(ctx, liveX, 0, halfW, h, timeMs);
+
+          // Draw partner's existing shot OR subtle placeholder in the opposite column half
+          const partnerImg = partnerImageRef.current;
+          if (partnerImg) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(otherX, 0, halfW, h);
+            ctx.clip();
+            drawImageCover(ctx, partnerImg, otherX, 0, halfW, h);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = "#111114";
+            ctx.fillRect(otherX, 0, halfW, h);
+            ctx.fillStyle = "rgba(255,255,255,0.45)";
+            ctx.font = "500 20px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            const sideLabel =
+              coupleState.activeSide === "left"
+                ? `Right Column • Row ${coupleState.activeRow + 1}`
+                : `Left Column • Row ${coupleState.activeRow + 1}`;
+            ctx.fillText(sideLabel, otherX + halfW / 2, h / 2 - 12);
+            ctx.fillStyle = "rgba(255,255,255,0.28)";
+            ctx.font = "400 15px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillText("Partner's turn", otherX + halfW / 2, h / 2 + 16);
+          }
+
+          // Clean center alignment seam
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 8]);
+          ctx.beginPath();
+          ctx.moveTo(halfW, 0);
+          ctx.lineTo(halfW, h);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        } else {
+          renderCameraIntoRect(ctx, 0, 0, w, h, timeMs);
+          if (mode === "solo" && selectedFrameId !== "none") {
+            drawFrameOverlay(ctx, selectedFrameId, w, h, theme);
+          }
+        }
       }
+
       rafId = requestAnimationFrame(loop);
     };
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [isReady, renderCompositeFrame]);
+  }, [
+    isReady,
+    mode,
+    coupleState.activeSide,
+    coupleState.activeRow,
+    renderCameraIntoRect,
+    selectedFrameId,
+    theme,
+  ]);
 
-  const captureHighResFrame = useCallback((): string => {
-    const offscreen = document.createElement("canvas");
-    offscreen.width = 1440;
-    offscreen.height = 1080;
-    const ctx = offscreen.getContext("2d")!;
-    renderCompositeFrame(ctx, offscreen.width, offscreen.height, performance.now(), true);
-    return offscreen.toDataURL("image/png", 1.0);
-  }, [renderCompositeFrame]);
+  /**
+   * Captures a single 1080p+ frame (full 4:3 for Solo/Strip, or crisp half-column 960x1080 for Couple).
+   */
+  const captureHighResFrame = useCallback(
+    (forCoupleColumn = false): string => {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = forCoupleColumn ? 960 : 1440;
+      offscreen.height = 1080;
+      const ctx = offscreen.getContext("2d")!;
+      renderCameraIntoRect(ctx, 0, 0, offscreen.width, offscreen.height, performance.now());
+      if (!forCoupleColumn && mode === "solo" && selectedFrameId !== "none") {
+        drawFrameOverlay(ctx, selectedFrameId, offscreen.width, offscreen.height, theme);
+      }
+      return offscreen.toDataURL("image/png", 1.0);
+    },
+    [renderCameraIntoRect, mode, selectedFrameId, theme]
+  );
 
   const runCountdown = useCallback((seconds: number): Promise<void> => {
     return new Promise((resolve) => {
@@ -303,6 +454,20 @@ export function CameraStudio({
     }
   }, [flashEnabled]);
 
+  const finishCoupleStrip = useCallback(
+    async (leftShots: (string | null)[], rightShots: (string | null)[], namesText: string) => {
+      onTriggerConfetti();
+      const merged = await composeCoupleTwoColumnStrip({
+        leftShots,
+        rightShots,
+        theme,
+        namesText,
+      });
+      onCaptureComplete(merged, "couple");
+    },
+    [onTriggerConfetti, theme, onCaptureComplete]
+  );
+
   const handleCapture = useCallback(async () => {
     if (isCapturing || !isReady) return;
     setIsCapturing(true);
@@ -311,7 +476,7 @@ export function CameraStudio({
       if (mode === "solo") {
         await runCountdown(timerSeconds);
         triggerShutterEffects();
-        const dataUrl = captureHighResFrame();
+        const dataUrl = captureHighResFrame(false);
         onTriggerConfetti();
         onCaptureComplete(dataUrl, "solo");
       } else if (mode === "strip") {
@@ -320,7 +485,7 @@ export function CameraStudio({
         for (let i = 0; i < 4; i++) {
           await runCountdown(i === 0 ? timerSeconds : Math.min(timerSeconds, 3));
           triggerShutterEffects();
-          const shot = captureHighResFrame();
+          const shot = captureHighResFrame(false);
           shots.push(shot);
           setStripShots([...shots]);
           if (i < 3) {
@@ -334,43 +499,52 @@ export function CameraStudio({
       } else if (mode === "couple") {
         await runCountdown(timerSeconds);
         triggerShutterEffects();
-        const shot = captureHighResFrame();
+        const shot = captureHighResFrame(true);
+
+        const nextLeft = [...coupleState.leftShots];
+        const nextRight = [...coupleState.rightShots];
 
         if (coupleState.activeSide === "left") {
-          const nextState: CoupleState = {
-            ...coupleState,
-            leftShot: shot,
-            activeSide: coupleState.rightShot ? "left" : "right",
-          };
-          onUpdateCoupleState(nextState);
-
-          if (coupleState.rightShot) {
-            onTriggerConfetti();
-            const merged = await composeCoupleHalfHeart({
-              leftDataUrl: shot,
-              rightDataUrl: coupleState.rightShot,
-              theme,
-              namesText: coupleState.namesText,
-            });
-            onCaptureComplete(merged, "couple");
-          }
+          nextLeft[coupleState.activeRow] = shot;
         } else {
-          const nextState: CoupleState = {
-            ...coupleState,
-            rightShot: shot,
-          };
-          onUpdateCoupleState(nextState);
+          nextRight[coupleState.activeRow] = shot;
+        }
 
-          if (coupleState.leftShot) {
-            onTriggerConfetti();
-            const merged = await composeCoupleHalfHeart({
-              leftDataUrl: coupleState.leftShot,
-              rightDataUrl: shot,
-              theme,
-              namesText: coupleState.namesText,
-            });
-            onCaptureComplete(merged, "couple");
-          }
+        const allDone =
+          nextLeft.every(Boolean) && nextRight.every(Boolean);
+
+        const nextSlot = getNextCoupleSlot(
+          nextLeft,
+          nextRight,
+          coupleState.order,
+          coupleState.activeSide,
+          coupleState.activeRow
+        );
+
+        const updated: CoupleState = {
+          ...coupleState,
+          leftShots: nextLeft,
+          rightShots: nextRight,
+          activeSide: nextSlot ? nextSlot.side : coupleState.activeSide,
+          activeRow: nextSlot ? nextSlot.row : coupleState.activeRow,
+        };
+        onUpdateCoupleState(updated);
+
+        // If Person 1 just finished all 4 Left shots (and Right is empty), show long-distance hint
+        if (
+          coupleState.order === "left-first" &&
+          coupleState.activeSide === "left" &&
+          nextLeft.every(Boolean) &&
+          nextRight.every((s) => !s)
+        ) {
+          setPartnerNotice(
+            "Left column complete! Hand over for Right column, or tap Send to Partner for long distance."
+          );
+          setTimeout(() => setPartnerNotice(null), 5500);
+        }
+
+        if (allDone) {
+          await finishCoupleStrip(nextLeft, nextRight, coupleState.namesText);
         }
       }
     } finally {
@@ -389,6 +563,7 @@ export function CameraStudio({
     theme,
     coupleState,
     onUpdateCoupleState,
+    finishCoupleStrip,
   ]);
 
   startCaptureRef.current = handleCapture;
@@ -406,9 +581,70 @@ export function CameraStudio({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const handleSendToPartner = async () => {
+    try {
+      const file = await createPartnerSessionFile({
+        leftShots: coupleState.leftShots,
+        themeId: theme.id,
+        namesText: coupleState.namesText,
+      });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: "Lumina Duo — Your Turn!",
+          text: "I took the Left column! Open Lumina Photobooth → Couple Duo → Load Partner to finish the Right column.",
+          files: [file],
+        });
+        setPartnerNotice("Sent to partner!");
+      } else {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = file.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        setPartnerNotice("Saved partner file! Send it to your partner to load on their device.");
+      }
+      setTimeout(() => setPartnerNotice(null), 5000);
+    } catch {
+      // User cancelled share sheet
+    }
+  };
+
+  const handleImportPartnerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const payload = await parsePartnerSessionFile(file);
+      if (payload.themeId) {
+        setThemePreference(payload.themeId);
+      }
+      onUpdateCoupleState({
+        leftShots: payload.leftShots,
+        rightShots: [null, null, null, null],
+        order: "left-first",
+        activeSide: "right",
+        activeRow: 0,
+        namesText: payload.namesText || coupleState.namesText,
+      });
+      setPartnerNotice("Partner's Left column loaded! Pose on the Right side row by row.");
+      setTimeout(() => setPartnerNotice(null), 5000);
+    } catch {
+      setPartnerNotice("Could not read partner file. Please select a .lumina.json file.");
+      setTimeout(() => setPartnerNotice(null), 4000);
+    }
+  };
+
   const cycleTimer = () => {
     setTimerSeconds((prev) => (prev === 3 ? 5 : prev === 5 ? 10 : 3));
   };
+
+  const leftCount = coupleState.leftShots.filter(Boolean).length;
+  const rightCount = coupleState.rightShots.filter(Boolean).length;
+  const canFinishCouple = leftCount > 0 && rightCount > 0;
 
   return (
     <motion.section
@@ -418,13 +654,20 @@ export function CameraStudio({
       className="mx-auto flex w-full max-w-4xl flex-col items-center px-3 pb-10 pt-2 sm:px-6"
     >
       <video ref={videoRef} playsInline muted className="hidden" />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.lumina.json,application/json"
+        onChange={handleImportPartnerFile}
+        className="hidden"
+      />
 
       {/* Top Mode Segmented Control */}
       <div className="apple-pill mb-3 flex items-center gap-1 rounded-full p-1">
         {(
           [
             { id: "solo", label: "Solo", icon: Camera },
-            { id: "couple", label: "Half-Heart", icon: Heart },
+            { id: "couple", label: "2-Col Duo", icon: Users },
             { id: "strip", label: "4-Cut Strip", icon: Film },
           ] as const
         ).map((item) => {
@@ -437,7 +680,7 @@ export function CameraStudio({
               onClick={() => onChangeMode(item.id)}
               className={`relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
                 active
-                  ? "text-white"
+                  ? "text-white dark:text-neutral-950"
                   : "text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
               }`}
             >
@@ -448,98 +691,123 @@ export function CameraStudio({
                   className="absolute inset-0 -z-10 rounded-full bg-neutral-900 shadow-sm dark:bg-white"
                 />
               )}
-              <Icon className={`h-3.5 w-3.5 ${active ? "text-white dark:text-neutral-950" : ""}`} />
-              <span className={active ? "text-white dark:text-neutral-950" : ""}>{item.label}</span>
+              <Icon className="h-3.5 w-3.5" />
+              <span>{item.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Couple Mode Step Progress & Names Bar */}
+      {/* 2-Column Duo Controls (Order Switch + Long Distance Send/Load + Names) */}
       {mode === "couple" && (
-        <div className="apple-glass mb-3 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs text-neutral-900 dark:text-white">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold transition ${
-                  coupleState.activeSide === "left"
-                    ? "text-white shadow-sm"
-                    : "bg-emerald-500 text-white"
-                }`}
-                style={
-                  coupleState.activeSide === "left"
-                    ? { background: theme.palette.primary }
-                    : undefined
+        <div className="apple-glass mb-3 flex w-full max-w-2xl flex-col gap-2.5 rounded-2xl p-3 text-xs text-neutral-900 dark:text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Turn Order Segmented Pill */}
+            <div className="flex items-center gap-1 rounded-xl bg-black/5 p-0.5 dark:bg-white/10">
+              <button
+                onClick={() =>
+                  onUpdateCoupleState({ ...coupleState, order: "left-first" })
                 }
-              >
-                1
-              </span>
-              <span className="h-[2px] w-3 rounded-full bg-black/15 dark:bg-white/20" />
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold transition ${
-                  coupleState.activeSide === "right"
-                    ? "text-white shadow-sm"
-                    : "bg-black/10 text-neutral-500 dark:bg-white/10 dark:text-neutral-400"
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  coupleState.order === "left-first"
+                    ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-white"
+                    : "text-neutral-500 dark:text-neutral-400"
                 }`}
-                style={
-                  coupleState.activeSide === "right"
-                    ? { background: theme.palette.secondary }
-                    : undefined
-                }
               >
-                2
-              </span>
+                All Left → All Right
+              </button>
+              <button
+                onClick={() =>
+                  onUpdateCoupleState({ ...coupleState, order: "alternate" })
+                }
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  coupleState.order === "alternate"
+                    ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-800 dark:text-white"
+                    : "text-neutral-500 dark:text-neutral-400"
+                }`}
+              >
+                Alternate (L → R)
+              </button>
             </div>
-            <div>
-              <div className="font-semibold">
-                {coupleState.activeSide === "left"
-                  ? "Person 1 — Left half"
-                  : "Person 2 — Right half"}
-              </div>
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Each half can use a different filter
-              </div>
+
+            {/* Long Distance Actions */}
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-1.5 rounded-xl bg-black/5 px-2.5 py-1.5 text-[11px] font-semibold transition hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/15"
+                title="Load your long-distance partner's Left column file"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Load Partner</span>
+              </button>
+
+              {leftCount > 0 && (
+                <button
+                  onClick={handleSendToPartner}
+                  className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-white transition active:scale-95"
+                  style={{ background: theme.palette.primary }}
+                  title="Send Left column to your long-distance partner"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Send Left ({leftCount}/4)</span>
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={coupleState.namesText}
-              onChange={(e) =>
-                onUpdateCoupleState({ ...coupleState, namesText: e.target.value })
-              }
-              placeholder="Names (e.g. Alex & Sam)"
-              maxLength={28}
-              className="w-36 rounded-xl border border-black/10 bg-white/75 px-2.5 py-1.5 text-xs outline-none focus:border-[var(--theme-primary)] dark:border-white/15 dark:bg-black/35 sm:w-44"
-            />
-            {coupleState.leftShot && (
-              <button
-                onClick={() =>
-                  onUpdateCoupleState({
-                    ...coupleState,
-                    leftShot: null,
-                    rightShot: null,
-                    activeSide: "left",
-                  })
-                }
-                title="Reset both halves"
-                className="flex items-center gap-1 rounded-xl bg-black/5 px-2.5 py-1.5 text-[11px] font-medium hover:bg-black/10 dark:bg-white/10"
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/5 pt-2 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <span
+                className="rounded-md px-2 py-0.5 text-[11px] font-semibold text-white"
+                style={{ background: theme.palette.primary }}
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset</span>
-              </button>
-            )}
+                {coupleState.activeSide === "left" ? "Left" : "Right"} • Row{" "}
+                {coupleState.activeRow + 1}/4
+              </span>
+              <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Tap any slot below to retake
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={coupleState.namesText}
+                onChange={(e) =>
+                  onUpdateCoupleState({ ...coupleState, namesText: e.target.value })
+                }
+                placeholder="Names (e.g. Alex & Sam)"
+                maxLength={28}
+                className="w-36 rounded-xl border border-black/10 bg-white/75 px-2.5 py-1 text-xs outline-none focus:border-[var(--theme-primary)] dark:border-white/15 dark:bg-black/35 sm:w-44"
+              />
+              {(leftCount > 0 || rightCount > 0) && (
+                <button
+                  onClick={() =>
+                    onUpdateCoupleState(createInitialCoupleState(coupleState.namesText))
+                  }
+                  title="Reset all 8 shots"
+                  className="flex items-center gap-1 rounded-xl bg-black/5 px-2 py-1 text-[11px] font-medium hover:bg-black/10 dark:bg-white/10"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
+
+          {partnerNotice && (
+            <div className="rounded-xl bg-black/5 px-3 py-2 text-[11px] font-medium text-neutral-800 dark:bg-white/10 dark:text-neutral-100">
+              {partnerNotice}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Pro Apple Camera Viewfinder */}
-      <div className="apple-glass relative w-full max-w-2xl overflow-hidden rounded-[34px] p-2">
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[26px] bg-neutral-950">
+      {/* Main Camera Viewfinder */}
+      <div className="apple-glass relative w-full max-w-2xl overflow-hidden rounded-[30px] p-2">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[22px] bg-neutral-950">
           <canvas ref={previewCanvasRef} className="h-full w-full object-cover" />
 
-          {/* Optional Rule-of-Thirds Framing Grid */}
+          {/* Optional Rule-of-Thirds Grid */}
           {showGrid && isReady && (
             <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
               <div className="border-b border-r border-white/20" />
@@ -554,19 +822,9 @@ export function CameraStudio({
             </div>
           )}
 
-          {/* Subtle Viewfinder Corner Brackets */}
-          {isReady && (
-            <div className="pointer-events-none absolute inset-4 opacity-50">
-              <div className="absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-2 border-t-2 border-white/70" />
-              <div className="absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-2 border-t-2 border-white/70" />
-              <div className="absolute bottom-0 left-0 h-4 w-4 rounded-bl-md border-b-2 border-l-2 border-white/70" />
-              <div className="absolute bottom-0 right-0 h-4 w-4 rounded-br-md border-b-2 border-r-2 border-white/70" />
-            </div>
-          )}
-
-          {/* Top Floating Camera Control Capsule */}
+          {/* Top Floating Camera Controls */}
           <div className="absolute inset-x-3 top-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 rounded-full bg-black/40 p-1 backdrop-blur-xl ring-1 ring-white/15">
+            <div className="flex items-center gap-1.5 rounded-full bg-black/45 p-1 backdrop-blur-xl ring-1 ring-white/15">
               <button
                 onClick={cycleTimer}
                 disabled={isCapturing}
@@ -592,7 +850,6 @@ export function CameraStudio({
               <button
                 onClick={() => setShowGrid((g) => !g)}
                 aria-label="Toggle framing grid"
-                title="Toggle rule-of-thirds grid"
                 className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
                   showGrid ? "bg-white text-neutral-950" : "text-white/80 hover:bg-white/15"
                 }`}
@@ -603,7 +860,7 @@ export function CameraStudio({
               <button
                 onClick={() => setGestureEnabled((g) => !g)}
                 aria-label="Toggle hand gesture shutter"
-                title="Show ✌️ or 👍 to auto-trigger shutter"
+                title="Show ✌️ or 👍 to start countdown"
                 className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
                   gestureEnabled
                     ? "bg-emerald-500 text-white"
@@ -625,21 +882,19 @@ export function CameraStudio({
                 onClick={switchCamera}
                 disabled={isCapturing}
                 aria-label="Switch front or back camera"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-xl ring-1 ring-white/15 transition hover:bg-black/60 active:scale-90"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-xl ring-1 ring-white/15 transition hover:bg-black/60 active:scale-90"
               >
                 <RefreshCw className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          {/* Gesture Detected Pill */}
           {gestureEnabled && detectedGesture && (
             <div className="absolute left-1/2 top-14 -translate-x-1/2 rounded-full bg-emerald-500/95 px-3.5 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
-              {detectedGesture === "peace" ? "✌️ Peace detected!" : "👍 Thumbs up detected!"}
+              {detectedGesture === "peace" ? "✌️ Peace detected" : "👍 Thumbs up detected"}
             </div>
           )}
 
-          {/* Photo Strip Live Thumbnails */}
           {mode === "strip" && stripShots.length > 0 && (
             <div className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-2xl bg-black/55 p-1.5 backdrop-blur-xl ring-1 ring-white/15">
               {[0, 1, 2, 3].map((i) => (
@@ -660,7 +915,7 @@ export function CameraStudio({
             </div>
           )}
 
-          {/* Animated Big Countdown */}
+          {/* Animated Countdown */}
           <AnimatePresence mode="wait">
             {countdown !== null && (
               <motion.div
@@ -671,7 +926,7 @@ export function CameraStudio({
                 transition={{ type: "spring", stiffness: 420, damping: 22 }}
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
               >
-                <span className="text-[120px] font-bold leading-none text-white drop-shadow-[0_14px_40px_rgba(0,0,0,0.65)] sm:text-[160px]">
+                <span className="text-[120px] font-bold leading-none text-white drop-shadow-[0_12px_36px_rgba(0,0,0,0.65)] sm:text-[160px]">
                   {countdown}
                 </span>
               </motion.div>
@@ -691,7 +946,7 @@ export function CameraStudio({
             )}
           </AnimatePresence>
 
-          {/* Loading / Friendly Camera Denied State */}
+          {/* Loading / Camera Denied */}
           {(isLoading || error) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-950/92 p-6 text-center text-white">
               {isLoading ? (
@@ -726,7 +981,81 @@ export function CameraStudio({
         </div>
       </div>
 
-      {/* Collapsible AR Sticker / Frame / Effect Sheet */}
+      {/* Live 2-Column × 4-Row Mini Strip Selector (Couple Mode) */}
+      {mode === "couple" && (
+        <div className="apple-glass mt-3 w-full max-w-2xl rounded-2xl p-3">
+          <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+            <span>Left Column ({leftCount}/4) • Right Column ({rightCount}/4)</span>
+            {canFinishCouple && (
+              <button
+                onClick={() =>
+                  finishCoupleStrip(
+                    coupleState.leftShots,
+                    coupleState.rightShots,
+                    coupleState.namesText
+                  )
+                }
+                className="flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-white transition active:scale-95"
+                style={{ background: theme.palette.primary }}
+              >
+                <Check className="h-3 w-3" />
+                <span>Finish Strip</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-4 gap-2">
+            {[0, 1, 2, 3].map((row) => (
+              <div
+                key={row}
+                className="grid grid-cols-2 overflow-hidden rounded-xl border border-black/10 bg-black/5 dark:border-white/10 dark:bg-white/5"
+              >
+                {(["left", "right"] as const).map((side) => {
+                  const shot =
+                    side === "left"
+                      ? coupleState.leftShots[row]
+                      : coupleState.rightShots[row];
+                  const isActive =
+                    coupleState.activeSide === side && coupleState.activeRow === row;
+                  return (
+                    <button
+                      key={side}
+                      onClick={() =>
+                        onUpdateCoupleState({
+                          ...coupleState,
+                          activeSide: side,
+                          activeRow: row,
+                        })
+                      }
+                      className={`relative aspect-[3/4] overflow-hidden transition ${
+                        isActive
+                          ? "ring-2 ring-inset ring-[var(--theme-primary)]"
+                          : "opacity-85 hover:opacity-100"
+                      }`}
+                      title={`Select ${side === "left" ? "Left" : "Right"} Row ${row + 1}`}
+                    >
+                      {shot ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={shot}
+                          alt={`${side} row ${row + 1}`}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[10px] font-semibold text-neutral-500 dark:text-neutral-400">
+                          {side === "left" ? `L${row + 1}` : `R${row + 1}`}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible AR Sticker / Frame / Effect Tray */}
       <AnimatePresence>
         {trayTab && (
           <motion.div
@@ -796,10 +1125,10 @@ export function CameraStudio({
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                   <div className="text-xs">
                     <span className="font-semibold">
-                      {theme.emoji} {theme.shortName} Ambient Overlay
+                      {theme.emoji} {theme.shortName} Overlay
                     </span>
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                      Seasonal particles + movement-reactive glitter sparkles
+                      Seasonal particles & motion sparkles
                     </p>
                   </div>
                   <button
@@ -820,54 +1149,51 @@ export function CameraStudio({
         )}
       </AnimatePresence>
 
-      {/* Real-Time Filter Carousel */}
+      {/* Filter Carousel */}
       <div className="mt-3 w-full max-w-2xl">
         <div className="flex items-center gap-2 overflow-x-auto py-1 no-scrollbar">
           {orderedFilters.map((f) => {
             const active = selectedFilterId === f.id;
             return (
-              <motion.button
+              <button
                 key={f.id}
-                whileTap={{ scale: 0.94 }}
                 onClick={() => setSelectedFilterId(f.id)}
-                className={`apple-pill flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                className={`apple-pill flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
                   active
                     ? "ring-2 ring-[var(--theme-primary)] text-neutral-950 dark:text-white"
                     : "text-neutral-600 opacity-85 hover:opacity-100 dark:text-neutral-300"
                 }`}
               >
                 <span
-                  className="h-4 w-4 rounded-full border border-black/15 shadow-inner"
+                  className="h-4 w-4 rounded-full border border-black/15"
                   style={{ background: f.previewSwatch }}
                 />
                 <span>{f.name}</span>
-              </motion.button>
+              </button>
             );
           })}
         </div>
       </div>
 
-      {/* Bottom iOS Camera Shutter Dock */}
+      {/* Bottom Shutter Dock */}
       <div className="mt-4 flex w-full max-w-2xl items-center justify-between px-2 sm:px-6">
-        {/* Left: iOS Gallery Squircle + AR Stickers */}
         <div className="flex items-center gap-2">
-          <motion.button
-            whileTap={{ scale: 0.92 }}
+          <button
             onClick={onOpenGallery}
-            aria-label="Open recent session photos"
-            className="apple-pill relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl shadow-apple-sm"
+            aria-label="Open gallery"
+            className="apple-pill relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl transition active:scale-95"
           >
             {latestPhotoThumb ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={latestPhotoThumb}
-                alt="Latest captured photo"
+                alt="Latest photo"
                 className="h-full w-full object-cover"
               />
             ) : (
               <Images className="h-5 w-5 text-neutral-600 dark:text-neutral-300" />
             )}
-          </motion.button>
+          </button>
 
           <button
             onClick={() => setTrayTab(trayTab === "stickers" ? null : "stickers")}
@@ -888,23 +1214,20 @@ export function CameraStudio({
           </button>
         </div>
 
-        {/* Center: Classic Apple Shutter Button */}
+        {/* Apple Shutter Button */}
         <motion.button
-          whileTap={{ scale: 0.88 }}
+          whileTap={{ scale: 0.9 }}
           onClick={handleCapture}
           disabled={!isReady || isCapturing}
           aria-label="Capture photo (Spacebar)"
-          className="relative flex h-[78px] w-[78px] items-center justify-center rounded-full border-[4px] border-neutral-900/80 p-1.5 shadow-apple-md transition disabled:opacity-45 dark:border-white"
+          className="relative flex h-[76px] w-[76px] items-center justify-center rounded-full border-[4px] border-neutral-900/80 p-1.5 shadow-sm transition disabled:opacity-45 dark:border-white"
         >
           <span
             className="h-full w-full rounded-full bg-white transition-transform"
-            style={{
-              boxShadow: "inset 0 1px 3px rgba(0,0,0,0.16)",
-            }}
+            style={{ boxShadow: "inset 0 1px 3px rgba(0,0,0,0.16)" }}
           />
         </motion.button>
 
-        {/* Right: Frames & Effects */}
         <div className="flex items-center gap-2">
           {mode === "solo" && (
             <button
@@ -928,7 +1251,7 @@ export function CameraStudio({
 
           <button
             onClick={() => setTrayTab(trayTab === "effects" ? null : "effects")}
-            aria-label="Ambient seasonal effects"
+            aria-label="Ambient effects"
             className={`apple-pill flex h-11 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
               trayTab === "effects" || ambientEnabled
                 ? "text-white"
@@ -945,14 +1268,6 @@ export function CameraStudio({
           </button>
         </div>
       </div>
-
-      <p className="mt-2.5 hidden text-[11px] text-neutral-500 dark:text-neutral-400 sm:block">
-        Press{" "}
-        <kbd className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono dark:bg-white/10">
-          Space
-        </kbd>{" "}
-        to capture
-      </p>
     </motion.section>
   );
 }

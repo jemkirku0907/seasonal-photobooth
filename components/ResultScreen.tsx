@@ -253,7 +253,7 @@ export function ResultScreen({
           </div>
           <h2 className="mt-1 text-xl font-semibold tracking-tight">
             {mode === "couple"
-              ? "Couple Half-Heart"
+              ? "2-Column Duo Strip"
               : mode === "strip"
                 ? "Photo Strip"
                 : "Photo Ready"}
@@ -362,7 +362,7 @@ export function ResultScreen({
           </p>
         )}
 
-        {/* Couple Mode Separate Retake Controls */}
+        {/* Couple Mode Separate Column Retake Controls */}
         {mode === "couple" && onRetakeCoupleSide && (
           <div className="grid grid-cols-2 gap-2 border-t border-black/8 pt-3 dark:border-white/10">
             <button
@@ -370,14 +370,14 @@ export function ResultScreen({
               className="flex items-center justify-center gap-1.5 rounded-xl bg-black/5 py-2.5 text-xs font-medium transition hover:bg-black/10 dark:bg-white/8 dark:hover:bg-white/14"
             >
               <Heart className="h-3.5 w-3.5" />
-              <span>Retake Left (P1)</span>
+              <span>Edit Left Column</span>
             </button>
             <button
               onClick={() => onRetakeCoupleSide("right")}
               className="flex items-center justify-center gap-1.5 rounded-xl bg-black/5 py-2.5 text-xs font-medium transition hover:bg-black/10 dark:bg-white/8 dark:hover:bg-white/14"
             >
               <Heart className="h-3.5 w-3.5" />
-              <span>Retake Right (P2)</span>
+              <span>Edit Right Column</span>
             </button>
           </div>
         )}

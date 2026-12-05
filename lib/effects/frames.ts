@@ -1,4 +1,4 @@
-import { HeartStyleConfig, SeasonThemeConfig } from "@/lib/themes/types";
+import { SeasonThemeConfig, ThemeId } from "@/lib/themes/types";
 
 export interface PlacedSticker {
   id: string;
@@ -13,6 +13,14 @@ export interface CaptionOverlay {
   text: string;
   color: string;
   y: number; // normalized 0..1
+}
+
+export interface PartnerSessionPayload {
+  version: 1;
+  themeId: ThemeId;
+  namesText: string;
+  leftShots: (string | null)[];
+  createdAt: number;
 }
 
 export function drawFrameOverlay(
@@ -58,7 +66,6 @@ export function drawFrameOverlay(
       ctx.fillRect(0, 0, width, border * 0.55);
       ctx.fillRect(0, height - border * 0.55, width, border * 0.55);
 
-      // Sprocket holes
       ctx.fillStyle = "#F5F5F7";
       const holeH = Math.round(height * 0.036);
       const holeW = Math.round(side * 0.45);
@@ -146,7 +153,6 @@ export function drawFrameOverlay(
       ctx.strokeStyle = "#A855F7";
       ctx.lineWidth = border * 0.5;
       ctx.strokeRect(border * 0.25, border * 0.25, width - border * 0.5, height - border * 0.5);
-      // Corner cobweb lines
       ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.lineWidth = 2;
       const r = minSide * 0.24;
@@ -180,267 +186,172 @@ export function drawFrameOverlay(
 }
 
 /**
- * Defines a clean parametric full heart path centered at (cx, cy) with size `size`.
+ * Composes a high-resolution 2-Column × 4-Row Couple Photobooth Strip PNG.
+ * Left column = Person 1 (4 shots), Right column = Person 2 (4 shots).
+ * The center seam between Left and Right is seamless (0px gap) so poses
+ * like half-hearts, high-fives, or leaning together connect naturally!
  */
-export function traceHeartPath(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number
-) {
-  const topY = cy - size * 0.28;
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + size * 0.48);
-  // Left lobe
-  ctx.bezierCurveTo(
-    cx - size * 0.58,
-    cy + size * 0.14,
-    cx - size * 0.62,
-    topY - size * 0.24,
-    cx - size * 0.28,
-    topY - size * 0.24
-  );
-  ctx.bezierCurveTo(
-    cx - size * 0.08,
-    topY - size * 0.24,
-    cx,
-    topY - size * 0.06,
-    cx,
-    topY + size * 0.02
-  );
-  // Right lobe
-  ctx.bezierCurveTo(
-    cx,
-    topY - size * 0.06,
-    cx + size * 0.08,
-    topY - size * 0.24,
-    cx + size * 0.28,
-    topY - size * 0.24
-  );
-  ctx.bezierCurveTo(
-    cx + size * 0.62,
-    topY - size * 0.24,
-    cx + size * 0.58,
-    cy + size * 0.14,
-    cx,
-    cy + size * 0.48
-  );
-  ctx.closePath();
-}
+export async function composeCoupleTwoColumnStrip(params: {
+  leftShots: (string | null)[];
+  rightShots: (string | null)[];
+  theme: SeasonThemeConfig;
+  namesText?: string;
+}): Promise<string> {
+  const { leftShots, rightShots, theme, namesText } = params;
+  const rows = Math.max(leftShots.length, rightShots.length, 4);
 
-/**
- * Draws the live half-heart ghost guide on the camera preview canvas.
- */
-export function drawHalfHeartGuide(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  side: "left" | "right",
-  heartStyle: HeartStyleConfig,
-  leftShotImage?: HTMLImageElement | null
-) {
-  const cx = width / 2;
-  const cy = height * 0.52;
-  const size = Math.min(width, height) * 0.78;
+  const leftImages = await Promise.all(
+    Array.from({ length: rows }, (_, i) =>
+      leftShots[i] ? loadImage(leftShots[i]!) : Promise.resolve(null)
+    )
+  );
+  const rightImages = await Promise.all(
+    Array.from({ length: rows }, (_, i) =>
+      rightShots[i] ? loadImage(rightShots[i]!) : Promise.resolve(null)
+    )
+  );
 
-  ctx.save();
+  const stripW = 1440;
+  const padX = 64;
+  const rowGap = 30;
+  const headerH = 128;
+  const footerH = 196;
+  const pairW = stripW - padX * 2; // 1312
+  const halfW = pairW / 2; // 656
+  const rowH = 520; // crisp portrait-ish half frame per person (656x520)
 
-  // If on Person 2 (right side) and Person 1's shot exists, render Person 1 semi-transparently inside the left half-heart!
-  if (side === "right" && leftShotImage) {
+  const stripH = headerH + rows * rowH + (rows - 1) * rowGap + footerH;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = stripW;
+  canvas.height = stripH;
+  const ctx = canvas.getContext("2d")!;
+
+  // Strip background
+  ctx.fillStyle = theme.palette.stripBg;
+  ctx.fillRect(0, 0, stripW, stripH);
+
+  // Subtle inner frame accent
+  ctx.strokeStyle = theme.palette.stripAccent;
+  ctx.lineWidth = 4;
+  ctx.globalAlpha = 0.45;
+  ctx.strokeRect(24, 24, stripW - 48, stripH - 48);
+  ctx.globalAlpha = 1;
+
+  // Header
+  ctx.fillStyle = theme.palette.stripText;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `600 40px ${theme.fontFamily}`;
+  ctx.fillText(`${theme.emoji}  ${theme.name.toUpperCase()}`, stripW / 2, 76);
+
+  // Draw each row as a seamless Left + Right pair inside a rounded container
+  for (let r = 0; r < rows; r++) {
+    const y = headerH + r * (rowH + rowGap);
+    const lImg = leftImages[r];
+    const rImg = rightImages[r];
+
     ctx.save();
-    traceHeartPath(ctx, cx, cy, size);
-    ctx.clip();
     ctx.beginPath();
-    ctx.rect(0, 0, cx, height);
+    ctx.roundRect(padX, y, pairW, rowH, 22);
     ctx.clip();
-    ctx.globalAlpha = 0.78;
-    drawImageCover(ctx, leftShotImage, 0, 0, width, height);
+
+    // Left Column Photo
+    if (lImg) {
+      drawImageCover(ctx, lImg, padX, y, halfW, rowH);
+    } else {
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      ctx.fillRect(padX, y, halfW, rowH);
+    }
+
+    // Right Column Photo (seamless join at padX + halfW)
+    if (rImg) {
+      drawImageCover(ctx, rImg, padX + halfW, y, halfW, rowH);
+    } else {
+      ctx.fillStyle = "rgba(0,0,0,0.16)";
+      ctx.fillRect(padX + halfW, y, halfW, rowH);
+    }
+
+    // Ultra-subtle hairline center divider
+    ctx.fillStyle = "rgba(255,255,255,0.18)";
+    ctx.fillRect(padX + halfW - 1, y, 2, rowH);
+
     ctx.restore();
   }
 
-  // Dim outside the active half slightly so the user knows where to pose
-  ctx.save();
-  ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
-  ctx.beginPath();
-  ctx.rect(0, 0, width, height);
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.fill("evenodd");
-  ctx.restore();
+  // Footer Names + Date
+  const dateStr = new Date().toLocaleDateString(undefined, {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+  ctx.fillStyle = theme.palette.stripText;
+  ctx.font = `600 44px ${theme.captionFont}`;
+  ctx.fillText(namesText?.trim() || "Lumina Duo", stripW / 2, stripH - 118);
 
-  // Draw the glowing heart outline
-  ctx.save();
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.shadowColor = heartStyle.glowColor;
-  ctx.shadowBlur = 18;
-  ctx.strokeStyle = heartStyle.strokeColor;
-  ctx.lineWidth = Math.max(4, size * 0.012);
-  if (heartStyle.pattern === "candy-cane" || heartStyle.pattern === "dashed-gold") {
-    ctx.setLineDash([16, 12]);
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
+  ctx.globalAlpha = 0.72;
+  ctx.font = `500 28px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.fillText(dateStr, stripW / 2, stripH - 64);
 
-  // Vertical center seam line
-  ctx.save();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([8, 8]);
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - size * 0.34);
-  ctx.lineTo(cx, cy + size * 0.48);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Highlight active side label pill
-  const label = side === "left" ? "Person 1 • Pose Left" : "Person 2 • Pose Right";
-  const labelX = side === "left" ? cx - size * 0.25 : cx + size * 0.25;
-  const labelY = cy - size * 0.44;
-  ctx.font = `600 ${Math.max(13, Math.round(size * 0.032))}px -apple-system, BlinkMacSystemFont, sans-serif`;
-  const metrics = ctx.measureText(label);
-  const padX = 14;
-  const pillW = metrics.width + padX * 2;
-  const pillH = 30;
-
-  ctx.fillStyle = "rgba(0, 0, 0, 0.62)";
-  ctx.beginPath();
-  ctx.roundRect(labelX - pillW / 2, labelY - pillH / 2, pillW, pillH, 999);
-  ctx.fill();
-
-  ctx.fillStyle = "#FFFFFF";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, labelX, labelY);
-
-  ctx.restore();
+  return canvas.toDataURL("image/png", 1.0);
 }
 
 /**
- * Merges Person 1 (left half) and Person 2 (right half) into a seamless 1080p+ heart composite PNG.
+ * Re-encodes a dataUrl to high-quality JPEG (~1200px) so a 4-shot long-distance
+ * partner file stays compact (~400KB total) while staying super sharp.
  */
-export async function composeCoupleHalfHeart(params: {
-  leftDataUrl: string;
-  rightDataUrl: string;
-  theme: SeasonThemeConfig;
-  namesText?: string;
-  dateText?: string;
-}): Promise<string> {
-  const { leftDataUrl, rightDataUrl, theme, namesText, dateText } = params;
-  const [leftImg, rightImg] = await Promise.all([loadImage(leftDataUrl), loadImage(rightDataUrl)]);
-
-  const width = 1600;
-  const height = 1600;
+async function compressShotForShare(dataUrl: string): Promise<string> {
+  const img = await loadImage(dataUrl);
+  const maxW = 1080;
+  const scale = Math.min(1, maxW / img.width);
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
   const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.88);
+}
 
-  const hs = theme.heartStyle;
+/**
+ * Creates a shareable `.lumina.json` File for Long-Distance Couple Mode.
+ * Person 1 sends this file to Person 2 via Messenger, WhatsApp, iMessage, AirDrop, etc.
+ */
+export async function createPartnerSessionFile(params: {
+  leftShots: (string | null)[];
+  themeId: ThemeId;
+  namesText: string;
+}): Promise<File> {
+  const compressed = await Promise.all(
+    params.leftShots.map((s) => (s ? compressShotForShare(s) : Promise.resolve(null)))
+  );
+  const payload: PartnerSessionPayload = {
+    version: 1,
+    themeId: params.themeId,
+    namesText: params.namesText,
+    leftShots: compressed,
+    createdAt: Date.now(),
+  };
+  const json = JSON.stringify(payload);
+  return new File([json], `lumina-duo-left-${Date.now()}.lumina.json`, {
+    type: "application/json",
+  });
+}
 
-  // Rich themed backdrop
-  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, hs.bgGradient[0]);
-  bgGrad.addColorStop(1, hs.bgGradient[1]);
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Ambient soft radial glow behind the heart
-  const cx = width / 2;
-  const cy = height * 0.47;
-  const size = 1220;
-
-  const glowGrad = ctx.createRadialGradient(cx, cy, size * 0.1, cx, cy, size * 0.68);
-  glowGrad.addColorStop(0, hs.glowColor);
-  glowGrad.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Clip Left Half
-  ctx.save();
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.clip();
-  ctx.beginPath();
-  ctx.rect(0, 0, cx + 1, height);
-  ctx.clip();
-  drawImageCover(ctx, leftImg, 0, 0, width, height);
-  ctx.restore();
-
-  // Clip Right Half
-  ctx.save();
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.clip();
-  ctx.beginPath();
-  ctx.rect(cx - 1, 0, width - cx + 1, height);
-  ctx.clip();
-  drawImageCover(ctx, rightImg, 0, 0, width, height);
-  ctx.restore();
-
-  // Soft center seam blend so the two halves merge seamlessly
-  ctx.save();
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.clip();
-  const seamGrad = ctx.createLinearGradient(cx - 24, 0, cx + 24, 0);
-  seamGrad.addColorStop(0, "rgba(255,255,255,0)");
-  seamGrad.addColorStop(0.5, "rgba(255,255,255,0.16)");
-  seamGrad.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = seamGrad;
-  ctx.fillRect(cx - 24, 0, 48, height);
-  ctx.restore();
-
-  // Themed Heart Border
-  ctx.save();
-  traceHeartPath(ctx, cx, cy, size);
-  ctx.shadowColor = hs.glowColor;
-  ctx.shadowBlur = 42;
-  ctx.lineWidth = 18;
-  ctx.strokeStyle = hs.strokeColor;
-  ctx.stroke();
-
-  if (hs.pattern === "candy-cane" && hs.secondaryStrokeColor) {
-    ctx.shadowBlur = 0;
-    ctx.setLineDash([34, 34]);
-    ctx.strokeStyle = hs.secondaryStrokeColor;
-    ctx.lineWidth = 16;
-    ctx.stroke();
-    ctx.setLineDash([]);
-  } else if (hs.pattern === "neon" && hs.secondaryStrokeColor) {
-    ctx.shadowColor = hs.secondaryStrokeColor;
-    ctx.shadowBlur = 24;
-    ctx.strokeStyle = "#FFFFFF";
-    ctx.lineWidth = 5;
-    ctx.stroke();
-  } else if (hs.pattern === "dashed-gold" && hs.secondaryStrokeColor) {
-    ctx.shadowBlur = 0;
-    ctx.setLineDash([20, 14]);
-    ctx.strokeStyle = hs.secondaryStrokeColor;
-    ctx.lineWidth = 6;
-    ctx.stroke();
-    ctx.setLineDash([]);
+/**
+ * Parses a `.lumina.json` file received from a long-distance partner.
+ */
+export async function parsePartnerSessionFile(file: File): Promise<PartnerSessionPayload> {
+  const text = await file.text();
+  const parsed = JSON.parse(text) as PartnerSessionPayload;
+  if (
+    !parsed ||
+    parsed.version !== 1 ||
+    !Array.isArray(parsed.leftShots) ||
+    parsed.leftShots.length !== 4
+  ) {
+    throw new Error("Invalid partner session file.");
   }
-  ctx.restore();
-
-  // Bottom typography (Names + Date + Theme badge)
-  ctx.fillStyle = hs.textColor;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-
-  const title = namesText?.trim() || `${theme.emoji} Together Forever`;
-  ctx.font = `600 54px ${theme.fontFamily}`;
-  ctx.fillText(title, cx, height - 185);
-
-  const dateLine =
-    dateText?.trim() ||
-    new Date().toLocaleDateString(undefined, {
-      month: "long",
-      day: "numeric",
-      year: "numeric",
-    });
-  ctx.globalAlpha = 0.78;
-  ctx.font = `500 30px -apple-system, BlinkMacSystemFont, sans-serif`;
-  ctx.fillText(`${dateLine}  •  ${hs.accentBadge}`, cx, height - 115);
-
-  return canvas.toDataURL("image/png", 1.0);
+  return parsed;
 }
 
 /**
@@ -458,7 +369,7 @@ export async function composePhotoStrip(params: {
   const pad = 64;
   const gap = 36;
   const photoW = stripW - pad * 2;
-  const photoH = Math.round(photoW * 0.75); // 4:3 frames
+  const photoH = Math.round(photoW * 0.75);
   const headerH = 120;
   const footerH = 190;
   const stripH = headerH + images.length * photoH + (images.length - 1) * gap + footerH;
@@ -468,23 +379,19 @@ export async function composePhotoStrip(params: {
   canvas.height = stripH;
   const ctx = canvas.getContext("2d")!;
 
-  // Background
   ctx.fillStyle = theme.palette.stripBg;
   ctx.fillRect(0, 0, stripW, stripH);
 
-  // Subtle decorative border
   ctx.strokeStyle = theme.palette.stripAccent;
   ctx.lineWidth = 6;
   ctx.strokeRect(24, 24, stripW - 48, stripH - 48);
 
-  // Header
   ctx.fillStyle = theme.palette.stripText;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = `600 40px ${theme.fontFamily}`;
   ctx.fillText(`${theme.emoji}  ${theme.name.toUpperCase()}`, stripW / 2, 74);
 
-  // Photos
   images.forEach((img, idx) => {
     const y = headerH + idx * (photoH + gap);
     ctx.save();
@@ -495,7 +402,6 @@ export async function composePhotoStrip(params: {
     ctx.restore();
   });
 
-  // Footer date & caption
   const dateStr = new Date().toLocaleDateString(undefined, {
     month: "long",
     day: "numeric",

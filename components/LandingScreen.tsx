@@ -26,8 +26,8 @@ const MODES: {
   },
   {
     id: "couple",
-    title: "Couple Half-Heart",
-    subtitle: "Take turns posing left and right to form one heart",
+    title: "2-Column Duo",
+    subtitle: "Left & right columns — take turns or shoot long distance",
     icon: Heart,
   },
   {

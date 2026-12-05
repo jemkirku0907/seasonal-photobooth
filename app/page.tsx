@@ -3,7 +3,11 @@
 import { AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, useState } from "react";
 import { AmbientBackdrop } from "@/components/AmbientBackdrop";
-import { CameraStudio, CoupleState } from "@/components/CameraStudio";
+import {
+  CameraStudio,
+  CoupleState,
+  createInitialCoupleState,
+} from "@/components/CameraStudio";
 import { ConfettiBurst } from "@/components/ConfettiBurst";
 import { GalleryDrawer } from "@/components/GalleryDrawer";
 import { BoothMode, LandingScreen } from "@/components/LandingScreen";
@@ -35,12 +39,9 @@ export default function PhotoboothPage() {
   const [latestPhotoId, setLatestPhotoId] = useState<string | null>(null);
   const [galleryPhotos, setGalleryPhotos] = useState<SavedPhoto[]>([]);
 
-  const [coupleState, setCoupleState] = useState<CoupleState>({
-    leftShot: null,
-    rightShot: null,
-    activeSide: "left",
-    namesText: "",
-  });
+  const [coupleState, setCoupleState] = useState<CoupleState>(() =>
+    createInitialCoupleState()
+  );
 
   // Load IndexedDB session gallery on mount
   useEffect(() => {
@@ -110,12 +111,7 @@ export default function PhotoboothPage() {
 
   const handleRetakeAll = useCallback(() => {
     if (mode === "couple") {
-      setCoupleState({
-        leftShot: null,
-        rightShot: null,
-        activeSide: "left",
-        namesText: coupleState.namesText,
-      });
+      setCoupleState(createInitialCoupleState(coupleState.namesText));
     }
     setScreen("camera");
   }, [mode, coupleState.namesText]);
@@ -124,6 +120,7 @@ export default function PhotoboothPage() {
     setCoupleState((prev) => ({
       ...prev,
       activeSide: side,
+      activeRow: 0,
     }));
     setScreen("camera");
   }, []);
@@ -159,12 +156,7 @@ export default function PhotoboothPage() {
             onChangeMode={(nextMode) => {
               setMode(nextMode);
               if (nextMode === "couple") {
-                setCoupleState({
-                  leftShot: null,
-                  rightShot: null,
-                  activeSide: "left",
-                  namesText: "",
-                });
+                setCoupleState(createInitialCoupleState());
               }
             }}
             coupleState={coupleState}
