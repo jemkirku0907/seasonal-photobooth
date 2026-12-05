@@ -171,6 +171,8 @@ export default function PhotoboothPage() {
             onUpdateCoupleState={setCoupleState}
             onCaptureComplete={handleCaptureComplete}
             onTriggerConfetti={() => setConfettiKey((k) => k + 1)}
+            latestPhotoThumb={galleryPhotos[0]?.dataUrl ?? null}
+            onOpenGallery={() => setGalleryOpen(true)}
           />
         )}
 

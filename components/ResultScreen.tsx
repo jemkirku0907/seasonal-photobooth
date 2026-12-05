@@ -161,9 +161,9 @@ export function ResultScreen({
         <div
           ref={stageRef}
           onClick={() => setSelectedStickerId(null)}
-          className="apple-glass relative w-full overflow-hidden rounded-[28px] p-2 shadow-apple-lg"
+          className="apple-glass relative w-full overflow-hidden rounded-[30px] p-2.5 shadow-apple-lg"
         >
-          <div className="relative overflow-hidden rounded-[22px] bg-black">
+          <div className="photo-gloss relative overflow-hidden rounded-[22px] bg-black">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={imageUrl}

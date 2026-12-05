@@ -6,8 +6,10 @@ import {
   CameraOff,
   Film,
   Frame,
+  Grid3X3,
   Hand,
   Heart,
+  Images,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -47,6 +49,8 @@ interface CameraStudioProps {
   onUpdateCoupleState: (next: CoupleState) => void;
   onCaptureComplete: (dataUrl: string, mode: BoothMode) => void;
   onTriggerConfetti: () => void;
+  latestPhotoThumb?: string | null;
+  onOpenGallery: () => void;
 }
 
 type TrayTab = "stickers" | "frames" | "effects" | null;
@@ -70,6 +74,8 @@ export function CameraStudio({
   onUpdateCoupleState,
   onCaptureComplete,
   onTriggerConfetti,
+  latestPhotoThumb,
+  onOpenGallery,
 }: CameraStudioProps) {
   const { theme, effectIntensity } = useSeasonTheme();
   const {
@@ -95,6 +101,7 @@ export function CameraStudio({
   const [selectedFrameId, setSelectedFrameId] = useState<string>("none");
   const [ambientEnabled, setAmbientEnabled] = useState<boolean>(true);
   const [gestureEnabled, setGestureEnabled] = useState<boolean>(false);
+  const [showGrid, setShowGrid] = useState<boolean>(false);
   const [timerSeconds, setTimerSeconds] = useState<3 | 5 | 10>(3);
   const [flashEnabled, setFlashEnabled] = useState<boolean>(true);
   const [trayTab, setTrayTab] = useState<TrayTab>(null);
@@ -108,14 +115,12 @@ export function CameraStudio({
   const particleSysRef = useRef<AmbientParticleSystem | null>(null);
   const leftGuideImgRef = useRef<HTMLImageElement | null>(null);
 
-  // Sync default filter when theme changes
   useEffect(() => {
     setSelectedFilterId(orderedFilters[0]?.id ?? "normal");
     setSelectedFaceStickerId(null);
     setSelectedFrameId("none");
   }, [theme.id, orderedFilters]);
 
-  // Configure canvas particle system for theme
   useEffect(() => {
     if (!particleSysRef.current) {
       particleSysRef.current = new AmbientParticleSystem();
@@ -127,7 +132,6 @@ export function CameraStudio({
     );
   }, [theme, effectIntensity]);
 
-  // Preload Person 1's left shot for the live ghost guide in Couple Mode
   useEffect(() => {
     if (coupleState.leftShot) {
       loadImage(coupleState.leftShot)
@@ -147,7 +151,6 @@ export function CameraStudio({
     [theme.faceStickers, selectedFaceStickerId]
   );
 
-  // Ref for triggering capture from gesture or keyboard
   const startCaptureRef = useRef<() => void>(() => {});
 
   const { faceRef, detectedGesture } = useFaceTracking({
@@ -162,9 +165,6 @@ export function CameraStudio({
     },
   });
 
-  /**
-   * Renders a single frame (preview OR 1080p+ export) onto a given 2D context.
-   */
   const renderCompositeFrame = useCallback(
     (
       ctx: CanvasRenderingContext2D,
@@ -178,7 +178,6 @@ export function CameraStudio({
 
       const filter = getFilterById(selectedFilterId);
 
-      // Compute cover crop from video to canvas
       const vRatio = video.videoWidth / video.videoHeight;
       const cRatio = width / height;
       let sx = 0;
@@ -202,16 +201,13 @@ export function CameraStudio({
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, width, height);
       ctx.restore();
 
-      // Filter post-pass (vignette, scanlines, bloom, tint)
       filter.overlay?.(ctx, width, height, timeMs);
 
-      // Face-tracked sticker
       const face = faceRef.current;
       if (activeFaceSticker && face) {
         drawFaceSticker(ctx, activeFaceSticker, face, width, height);
       }
 
-      // Ambient particles + movement-following sparkles
       if (ambientEnabled) {
         const sparkleAnchor = face
           ? { x: face.noseTip.x * width, y: face.noseTip.y * height }
@@ -219,12 +215,10 @@ export function CameraStudio({
         particleSysRef.current?.stepAndRender(ctx, width, height, timeMs, sparkleAnchor);
       }
 
-      // Frame overlay (in Solo mode; Couple & Strip have their own custom borders)
       if (mode === "solo" && selectedFrameId !== "none") {
         drawFrameOverlay(ctx, selectedFrameId, width, height, theme);
       }
 
-      // Live Half-Heart ghost guide (preview only)
       if (!isExport && mode === "couple") {
         drawHalfHeartGuide(
           ctx,
@@ -250,7 +244,6 @@ export function CameraStudio({
     ]
   );
 
-  // Live 30fps+ preview loop
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
@@ -273,9 +266,6 @@ export function CameraStudio({
     return () => cancelAnimationFrame(rafId);
   }, [isReady, renderCompositeFrame]);
 
-  /**
-   * Captures a crisp 1080p+ PNG (1440x1080 for 4:3) regardless of preview size.
-   */
   const captureHighResFrame = useCallback((): string => {
     const offscreen = document.createElement("canvas");
     offscreen.width = 1440;
@@ -285,28 +275,25 @@ export function CameraStudio({
     return offscreen.toDataURL("image/png", 1.0);
   }, [renderCompositeFrame]);
 
-  const runCountdown = useCallback(
-    (seconds: number): Promise<void> => {
-      return new Promise((resolve) => {
-        let remaining = seconds;
-        setCountdown(remaining);
-        soundEngine.playCountdownTick(remaining === 1);
+  const runCountdown = useCallback((seconds: number): Promise<void> => {
+    return new Promise((resolve) => {
+      let remaining = seconds;
+      setCountdown(remaining);
+      soundEngine.playCountdownTick(remaining === 1);
 
-        const interval = window.setInterval(() => {
-          remaining -= 1;
-          if (remaining <= 0) {
-            window.clearInterval(interval);
-            setCountdown(null);
-            resolve();
-          } else {
-            setCountdown(remaining);
-            soundEngine.playCountdownTick(remaining === 1);
-          }
-        }, 1000);
-      });
-    },
-    []
-  );
+      const interval = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          window.clearInterval(interval);
+          setCountdown(null);
+          resolve();
+        } else {
+          setCountdown(remaining);
+          soundEngine.playCountdownTick(remaining === 1);
+        }
+      }, 1000);
+    });
+  }, []);
 
   const triggerShutterEffects = useCallback(() => {
     soundEngine.playShutter();
@@ -341,10 +328,7 @@ export function CameraStudio({
           }
         }
         onTriggerConfetti();
-        const stripDataUrl = await composePhotoStrip({
-          shots,
-          theme,
-        });
+        const stripDataUrl = await composePhotoStrip({ shots, theme });
         setStripShots([]);
         onCaptureComplete(stripDataUrl, "strip");
       } else if (mode === "couple") {
@@ -360,7 +344,6 @@ export function CameraStudio({
           };
           onUpdateCoupleState(nextState);
 
-          // If rightShot already existed (user was retaking left), compose immediately!
           if (coupleState.rightShot) {
             onTriggerConfetti();
             const merged = await composeCoupleHalfHeart({
@@ -410,7 +393,6 @@ export function CameraStudio({
 
   startCaptureRef.current = handleCapture;
 
-  // Keyboard shortcut: Space to capture
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -435,16 +417,15 @@ export function CameraStudio({
       exit={{ opacity: 0, y: -12 }}
       className="mx-auto flex w-full max-w-4xl flex-col items-center px-3 pb-10 pt-2 sm:px-6"
     >
-      {/* Hidden raw video element driving canvas */}
       <video ref={videoRef} playsInline muted className="hidden" />
 
-      {/* Top Mode Segmented Control (Apple style) */}
-      <div className="apple-pill mb-3 flex items-center gap-1 rounded-full p-1 shadow-apple-sm">
+      {/* Top Mode Segmented Control */}
+      <div className="apple-pill mb-3 flex items-center gap-1 rounded-full p-1">
         {(
           [
             { id: "solo", label: "Solo", icon: Camera },
             { id: "couple", label: "Half-Heart", icon: Heart },
-            { id: "strip", label: "Photo Strip", icon: Film },
+            { id: "strip", label: "4-Cut Strip", icon: Film },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -465,7 +446,9 @@ export function CameraStudio({
                   layoutId="mode-pill"
                   transition={{ type: "spring", stiffness: 420, damping: 32 }}
                   className="absolute inset-0 -z-10 rounded-full shadow-sm"
-                  style={{ background: theme.palette.primary }}
+                  style={{
+                    background: `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.secondary})`,
+                  }}
                 />
               )}
               <Icon className="h-3.5 w-3.5" />
@@ -475,24 +458,49 @@ export function CameraStudio({
         })}
       </div>
 
-      {/* Couple Mode Helper Bar */}
+      {/* Couple Mode Step Progress & Names Bar */}
       {mode === "couple" && (
-        <div className="apple-glass mb-3 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs text-neutral-900 dark:text-white">
-          <div className="flex items-center gap-2">
-            <span
-              className="flex h-6 w-6 items-center justify-center rounded-full text-white"
-              style={{ background: theme.palette.primary }}
-            >
-              {coupleState.activeSide === "left" ? "1" : "2"}
-            </span>
+        <div className="apple-glass mb-3 flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-2.5 text-xs text-neutral-900 dark:text-white">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold transition ${
+                  coupleState.activeSide === "left"
+                    ? "text-white shadow-sm"
+                    : "bg-emerald-500 text-white"
+                }`}
+                style={
+                  coupleState.activeSide === "left"
+                    ? { background: theme.palette.primary }
+                    : undefined
+                }
+              >
+                1
+              </span>
+              <span className="h-[2px] w-3 rounded-full bg-black/15 dark:bg-white/20" />
+              <span
+                className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold transition ${
+                  coupleState.activeSide === "right"
+                    ? "text-white shadow-sm"
+                    : "bg-black/10 text-neutral-500 dark:bg-white/10 dark:text-neutral-400"
+                }`}
+                style={
+                  coupleState.activeSide === "right"
+                    ? { background: theme.palette.secondary }
+                    : undefined
+                }
+              >
+                2
+              </span>
+            </div>
             <div>
               <div className="font-semibold">
                 {coupleState.activeSide === "left"
-                  ? "Person 1: Pose inside the LEFT half-heart"
-                  : "Person 2: Align inside the RIGHT half-heart"}
+                  ? "Person 1 • Pose in Left Half"
+                  : "Person 2 • Align in Right Half"}
               </div>
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Each person can choose their own filter before capturing
+                Pick a separate filter for each person if you like
               </div>
             </div>
           </div>
@@ -506,7 +514,7 @@ export function CameraStudio({
               }
               placeholder="Names (e.g. Alex & Sam)"
               maxLength={28}
-              className="w-36 rounded-xl border border-black/10 bg-white/70 px-2.5 py-1 text-xs outline-none focus:border-[var(--theme-primary)] dark:border-white/15 dark:bg-black/30 sm:w-44"
+              className="w-36 rounded-xl border border-black/10 bg-white/75 px-2.5 py-1.5 text-xs outline-none focus:border-[var(--theme-primary)] dark:border-white/15 dark:bg-black/35 sm:w-44"
             />
             {coupleState.leftShot && (
               <button
@@ -519,7 +527,7 @@ export function CameraStudio({
                   })
                 }
                 title="Reset both halves"
-                className="flex items-center gap-1 rounded-xl bg-black/5 px-2.5 py-1 text-[11px] font-medium hover:bg-black/10 dark:bg-white/10"
+                className="flex items-center gap-1 rounded-xl bg-black/5 px-2.5 py-1.5 text-[11px] font-medium hover:bg-black/10 dark:bg-white/10"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Reset</span>
@@ -529,23 +537,44 @@ export function CameraStudio({
         </div>
       )}
 
-      {/* Main Camera Viewport */}
-      <div className="apple-glass relative w-full max-w-2xl overflow-hidden rounded-[30px] p-2 shadow-apple-lg">
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[22px] bg-neutral-950">
-          {/* Live Canvas */}
-          <canvas
-            ref={previewCanvasRef}
-            className="h-full w-full object-cover"
-          />
+      {/* Pro Apple Camera Viewfinder */}
+      <div className="apple-glass relative w-full max-w-2xl overflow-hidden rounded-[34px] p-2">
+        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[26px] bg-neutral-950">
+          <canvas ref={previewCanvasRef} className="h-full w-full object-cover" />
 
-          {/* Top Floating Camera Controls */}
+          {/* Optional Rule-of-Thirds Framing Grid */}
+          {showGrid && isReady && (
+            <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+              <div className="border-b border-r border-white/20" />
+              <div className="border-b border-r border-white/20" />
+              <div className="border-b border-white/20" />
+              <div className="border-b border-r border-white/20" />
+              <div className="border-b border-r border-white/20" />
+              <div className="border-b border-white/20" />
+              <div className="border-r border-white/20" />
+              <div className="border-r border-white/20" />
+              <div />
+            </div>
+          )}
+
+          {/* Subtle Viewfinder Corner Brackets */}
+          {isReady && (
+            <div className="pointer-events-none absolute inset-4 opacity-50">
+              <div className="absolute left-0 top-0 h-4 w-4 rounded-tl-md border-l-2 border-t-2 border-white/70" />
+              <div className="absolute right-0 top-0 h-4 w-4 rounded-tr-md border-r-2 border-t-2 border-white/70" />
+              <div className="absolute bottom-0 left-0 h-4 w-4 rounded-bl-md border-b-2 border-l-2 border-white/70" />
+              <div className="absolute bottom-0 right-0 h-4 w-4 rounded-br-md border-b-2 border-r-2 border-white/70" />
+            </div>
+          )}
+
+          {/* Top Floating Camera Control Capsule */}
           <div className="absolute inset-x-3 top-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 rounded-full bg-black/40 p-1 backdrop-blur-xl ring-1 ring-white/15">
               <button
                 onClick={cycleTimer}
                 disabled={isCapturing}
                 aria-label="Change countdown timer"
-                className="flex items-center gap-1 rounded-full bg-black/45 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/60"
+                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-white/15"
               >
                 <Timer className="h-3.5 w-3.5" />
                 <span>{timerSeconds}s</span>
@@ -554,23 +583,34 @@ export function CameraStudio({
               <button
                 onClick={() => setFlashEnabled((f) => !f)}
                 aria-label="Toggle screen flash"
-                className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md transition ${
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
                   flashEnabled
-                    ? "bg-amber-400/90 text-neutral-950"
-                    : "bg-black/45 text-white/80 hover:bg-black/60"
+                    ? "bg-amber-400 text-neutral-950"
+                    : "text-white/80 hover:bg-white/15"
                 }`}
               >
                 {flashEnabled ? <Zap className="h-3.5 w-3.5" /> : <ZapOff className="h-3.5 w-3.5" />}
               </button>
 
               <button
+                onClick={() => setShowGrid((g) => !g)}
+                aria-label="Toggle framing grid"
+                title="Toggle rule-of-thirds grid"
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition ${
+                  showGrid ? "bg-white text-neutral-950" : "text-white/80 hover:bg-white/15"
+                }`}
+              >
+                <Grid3X3 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
                 onClick={() => setGestureEnabled((g) => !g)}
-                aria-label="Toggle hand gesture shutter (peace sign or thumbs up)"
-                title="Gesture shutter: show ✌️ or 👍 to start countdown"
-                className={`flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+                aria-label="Toggle hand gesture shutter"
+                title="Show ✌️ or 👍 to auto-trigger shutter"
+                className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
                   gestureEnabled
-                    ? "bg-emerald-500/90 text-white"
-                    : "bg-black/45 text-white/80 hover:bg-black/60"
+                    ? "bg-emerald-500 text-white"
+                    : "text-white/80 hover:bg-white/15"
                 }`}
               >
                 <Hand className="h-3.5 w-3.5" />
@@ -578,26 +618,33 @@ export function CameraStudio({
               </button>
             </div>
 
-            <button
-              onClick={switchCamera}
-              disabled={isCapturing}
-              aria-label="Switch front or back camera"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/60"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {mode === "strip" && (
+                <div className="rounded-full bg-black/45 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xl ring-1 ring-white/15">
+                  Shot {Math.min(stripShots.length + 1, 4)} / 4
+                </div>
+              )}
+              <button
+                onClick={switchCamera}
+                disabled={isCapturing}
+                aria-label="Switch front or back camera"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-xl ring-1 ring-white/15 transition hover:bg-black/60 active:scale-90"
+              >
+                <RefreshCw className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Gesture Detected Toast */}
+          {/* Gesture Detected Pill */}
           {gestureEnabled && detectedGesture && (
-            <div className="absolute left-1/2 top-14 -translate-x-1/2 rounded-full bg-emerald-500/90 px-3 py-1 text-xs font-semibold text-white shadow-md backdrop-blur-md">
+            <div className="absolute left-1/2 top-14 -translate-x-1/2 rounded-full bg-emerald-500/95 px-3.5 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur-md">
               {detectedGesture === "peace" ? "✌️ Peace detected!" : "👍 Thumbs up detected!"}
             </div>
           )}
 
-          {/* Photo Strip Live Progress */}
+          {/* Photo Strip Live Thumbnails */}
           {mode === "strip" && stripShots.length > 0 && (
-            <div className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-2xl bg-black/55 p-1.5 backdrop-blur-md">
+            <div className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-2xl bg-black/55 p-1.5 backdrop-blur-xl ring-1 ring-white/15">
               {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
@@ -627,18 +674,18 @@ export function CameraStudio({
                 transition={{ type: "spring", stiffness: 420, damping: 22 }}
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
               >
-                <span className="text-[120px] font-bold leading-none text-white drop-shadow-[0_12px_36px_rgba(0,0,0,0.65)] sm:text-[160px]">
+                <span className="text-[120px] font-bold leading-none text-white drop-shadow-[0_14px_40px_rgba(0,0,0,0.65)] sm:text-[160px]">
                   {countdown}
                 </span>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {/* Screen Flash Overlay */}
+          {/* Screen Flash */}
           <AnimatePresence>
             {isFlashing && (
               <motion.div
-                initial={{ opacity: 0.95 }}
+                initial={{ opacity: 0.96 }}
                 animate={{ opacity: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.25 }}
@@ -647,14 +694,14 @@ export function CameraStudio({
             )}
           </AnimatePresence>
 
-          {/* Camera Loading / Friendly Error State */}
+          {/* Loading / Friendly Camera Denied State */}
           {(isLoading || error) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-950/92 p-6 text-center text-white">
               {isLoading ? (
                 <>
                   <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />
                   <p className="mt-3 text-sm font-medium text-white/80">
-                    Starting camera…
+                    Warming up studio lens…
                   </p>
                 </>
               ) : (
@@ -663,7 +710,7 @@ export function CameraStudio({
                     <CameraOff className="h-7 w-7 text-rose-400" />
                   </div>
                   <h3 className="mt-3 text-base font-semibold">
-                    {permissionDenied ? "Camera Access Needed" : "Camera Unavailable"}
+                    {permissionDenied ? "Oops! We need a peek at your smile" : "Camera Unavailable"}
                   </h3>
                   <p className="mt-1 max-w-xs text-xs leading-relaxed text-neutral-300">
                     {error}
@@ -673,7 +720,7 @@ export function CameraStudio({
                     className="mt-4 rounded-full px-5 py-2 text-xs font-semibold text-white shadow-sm transition active:scale-95"
                     style={{ background: theme.palette.primary }}
                   >
-                    Try Again
+                    Enable Camera
                   </button>
                 </>
               )}
@@ -682,7 +729,7 @@ export function CameraStudio({
         </div>
       </div>
 
-      {/* Collapsible Sticker / Frame / Effect Tray */}
+      {/* Collapsible AR Sticker / Frame / Effect Sheet */}
       <AnimatePresence>
         {trayTab && (
           <motion.div
@@ -755,7 +802,7 @@ export function CameraStudio({
                       {theme.emoji} {theme.shortName} Ambient Overlay
                     </span>
                     <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                      Seasonal particles + movement-reactive sparkles
+                      Seasonal particles + movement-reactive glitter sparkles
                     </p>
                   </div>
                   <button
@@ -782,8 +829,9 @@ export function CameraStudio({
           {orderedFilters.map((f) => {
             const active = selectedFilterId === f.id;
             return (
-              <button
+              <motion.button
                 key={f.id}
+                whileTap={{ scale: 0.94 }}
                 onClick={() => setSelectedFilterId(f.id)}
                 className={`apple-pill flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                   active
@@ -796,16 +844,34 @@ export function CameraStudio({
                   style={{ background: f.previewSwatch }}
                 />
                 <span>{f.name}</span>
-              </button>
+              </motion.button>
             );
           })}
         </div>
       </div>
 
-      {/* Bottom Apple Camera Shutter Deck */}
+      {/* Bottom iOS Camera Shutter Dock */}
       <div className="mt-4 flex w-full max-w-2xl items-center justify-between px-2 sm:px-6">
-        {/* Left Tray Buttons */}
+        {/* Left: iOS Gallery Squircle + AR Stickers */}
         <div className="flex items-center gap-2">
+          <motion.button
+            whileTap={{ scale: 0.92 }}
+            onClick={onOpenGallery}
+            aria-label="Open recent session photos"
+            className="apple-pill relative flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl shadow-apple-sm"
+          >
+            {latestPhotoThumb ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={latestPhotoThumb}
+                alt="Latest captured photo"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <Images className="h-5 w-5 text-neutral-600 dark:text-neutral-300" />
+            )}
+          </motion.button>
+
           <button
             onClick={() => setTrayTab(trayTab === "stickers" ? null : "stickers")}
             aria-label="Face-tracked stickers"
@@ -821,9 +887,32 @@ export function CameraStudio({
             }
           >
             <Wand2 className="h-4 w-4" />
-            <span className="hidden sm:inline">AR Stickers</span>
+            <span className="hidden sm:inline">AR</span>
           </button>
+        </div>
 
+        {/* Center: Classic Apple Shutter Button */}
+        <motion.button
+          whileTap={{ scale: 0.88 }}
+          onClick={handleCapture}
+          disabled={!isReady || isCapturing}
+          aria-label="Capture photo (Spacebar)"
+          className="relative flex h-[78px] w-[78px] items-center justify-center rounded-full border-[4px] border-neutral-900/80 p-1.5 shadow-apple-md transition disabled:opacity-45 dark:border-white"
+        >
+          <span
+            className="h-full w-full rounded-full transition-transform"
+            style={{
+              background:
+                mode === "couple"
+                  ? `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.secondary})`
+                  : "#FFFFFF",
+              boxShadow: "inset 0 2px 5px rgba(0,0,0,0.18)",
+            }}
+          />
+        </motion.button>
+
+        {/* Right: Frames & Effects */}
+        <div className="flex items-center gap-2">
           {mode === "solo" && (
             <button
               onClick={() => setTrayTab(trayTab === "frames" ? null : "frames")}
@@ -843,30 +932,7 @@ export function CameraStudio({
               <span className="hidden sm:inline">Frames</span>
             </button>
           )}
-        </div>
 
-        {/* Classic Apple Shutter Button */}
-        <motion.button
-          whileTap={{ scale: 0.9 }}
-          onClick={handleCapture}
-          disabled={!isReady || isCapturing}
-          aria-label="Capture photo (Spacebar)"
-          className="relative flex h-[74px] w-[74px] items-center justify-center rounded-full border-[4px] border-neutral-900/80 p-1 shadow-apple-md transition disabled:opacity-45 dark:border-white"
-        >
-          <span
-            className="h-full w-full rounded-full transition-transform"
-            style={{
-              background:
-                mode === "couple"
-                  ? `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.secondary})`
-                  : "#FFFFFF",
-              boxShadow: "inset 0 1px 4px rgba(0,0,0,0.2)",
-            }}
-          />
-        </motion.button>
-
-        {/* Right Effects Toggle */}
-        <div className="flex items-center gap-2">
           <button
             onClick={() => setTrayTab(trayTab === "effects" ? null : "effects")}
             aria-label="Ambient seasonal effects"
@@ -882,13 +948,17 @@ export function CameraStudio({
             }
           >
             <Sparkles className="h-4 w-4" />
-            <span className="hidden sm:inline">Effects</span>
+            <span className="hidden sm:inline">FX</span>
           </button>
         </div>
       </div>
 
-      <p className="mt-2 hidden text-[11px] text-neutral-500 dark:text-neutral-400 sm:block">
-        Tip: Press <kbd className="rounded bg-black/10 px-1.5 py-0.5 font-mono dark:bg-white/10">Space</kbd> to capture
+      <p className="mt-2.5 hidden text-[11px] text-neutral-500 dark:text-neutral-400 sm:block">
+        Press{" "}
+        <kbd className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono dark:bg-white/10">
+          Space
+        </kbd>{" "}
+        to capture
       </p>
     </motion.section>
   );
