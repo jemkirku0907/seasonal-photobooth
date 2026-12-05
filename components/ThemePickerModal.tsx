@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Sparkles, X } from "lucide-react";
+import { Calendar, Check, X } from "lucide-react";
 import { useSeasonTheme } from "@/hooks/useSeasonTheme";
 import { detectSeasonFromDate, THEMES } from "@/lib/themes";
 
@@ -69,7 +69,7 @@ export function ThemePickerModal({ open, onClose }: ThemePickerModalProps) {
                   className="flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm"
                   style={{ background: autoTheme.palette.primary }}
                 >
-                  <Sparkles className="h-5 w-5" />
+                  <Calendar className="h-5 w-5" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2 text-sm font-semibold">

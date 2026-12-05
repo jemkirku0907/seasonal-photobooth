@@ -163,7 +163,7 @@ export function ResultScreen({
           onClick={() => setSelectedStickerId(null)}
           className="apple-glass relative w-full overflow-hidden rounded-[30px] p-2.5 shadow-apple-lg"
         >
-          <div className="photo-gloss relative overflow-hidden rounded-[22px] bg-black">
+          <div className="relative overflow-hidden rounded-[22px] bg-black">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={imageUrl}
@@ -247,16 +247,16 @@ export function ResultScreen({
       {/* Right Control Panel */}
       <div className="apple-glass flex w-full max-w-md flex-col gap-4 rounded-[28px] p-5 text-neutral-900 dark:text-white">
         <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500 dark:text-neutral-400">
             <Check className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Saved to Session Gallery • 1080p+ PNG</span>
+            <span>Saved to Gallery</span>
           </div>
-          <h2 className="mt-1 text-xl font-bold tracking-tight">
+          <h2 className="mt-1 text-xl font-semibold tracking-tight">
             {mode === "couple"
-              ? "Your Half-Heart Composite"
+              ? "Couple Half-Heart"
               : mode === "strip"
-                ? "Your 4-Shot Photo Strip"
-                : "Looking Great!"}
+                ? "Photo Strip"
+                : "Photo Ready"}
           </h2>
         </div>
 

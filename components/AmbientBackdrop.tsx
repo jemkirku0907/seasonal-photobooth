@@ -16,7 +16,7 @@ export function AmbientBackdrop() {
     systemRef.current.configure(
       theme.ambientEffect,
       theme.palette.confettiColors,
-      effectIntensity * 0.7
+      effectIntensity * 0.5
     );
   }, [theme, effectIntensity]);
 
@@ -53,27 +53,20 @@ export function AmbientBackdrop() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden transition-all duration-700"
+      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden transition-colors duration-500"
       style={{
-        background: colorMode === "dark" ? theme.palette.darkBg : theme.palette.lightBg,
+        background: colorMode === "dark" ? "#000000" : "#F5F5F7",
       }}
     >
-      {/* Subtle Apple-style atmospheric glow orbs */}
+      {/* Subtle top seasonal wash */}
       <div
-        className="absolute -left-24 -top-24 h-96 w-96 rounded-full blur-3xl transition-colors duration-700"
+        className="absolute inset-x-0 top-0 h-[420px] transition-opacity duration-500"
         style={{
-          background: theme.palette.glow,
-          opacity: colorMode === "dark" ? 0.55 : 0.35,
+          background: `linear-gradient(180deg, ${theme.palette.primary}18 0%, transparent 100%)`,
+          opacity: colorMode === "dark" ? 0.7 : 0.45,
         }}
       />
-      <div
-        className="absolute -bottom-24 -right-24 h-96 w-96 rounded-full blur-3xl transition-colors duration-700"
-        style={{
-          background: theme.palette.secondary,
-          opacity: colorMode === "dark" ? 0.18 : 0.12,
-        }}
-      />
-      <canvas ref={canvasRef} className="h-full w-full opacity-75" />
+      <canvas ref={canvasRef} className="h-full w-full opacity-55" />
     </div>
   );
 }

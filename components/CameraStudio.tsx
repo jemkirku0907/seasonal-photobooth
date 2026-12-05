@@ -445,14 +445,11 @@ export function CameraStudio({
                 <motion.span
                   layoutId="mode-pill"
                   transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 -z-10 rounded-full shadow-sm"
-                  style={{
-                    background: `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.secondary})`,
-                  }}
+                  className="absolute inset-0 -z-10 rounded-full bg-neutral-900 shadow-sm dark:bg-white"
                 />
               )}
-              <Icon className="h-3.5 w-3.5" />
-              <span>{item.label}</span>
+              <Icon className={`h-3.5 w-3.5 ${active ? "text-white dark:text-neutral-950" : ""}`} />
+              <span className={active ? "text-white dark:text-neutral-950" : ""}>{item.label}</span>
             </button>
           );
         })}
@@ -496,11 +493,11 @@ export function CameraStudio({
             <div>
               <div className="font-semibold">
                 {coupleState.activeSide === "left"
-                  ? "Person 1 • Pose in Left Half"
-                  : "Person 2 • Align in Right Half"}
+                  ? "Person 1 — Left half"
+                  : "Person 2 — Right half"}
               </div>
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Pick a separate filter for each person if you like
+                Each half can use a different filter
               </div>
             </div>
           </div>
@@ -701,7 +698,7 @@ export function CameraStudio({
                 <>
                   <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />
                   <p className="mt-3 text-sm font-medium text-white/80">
-                    Warming up studio lens…
+                    Starting camera…
                   </p>
                 </>
               ) : (
@@ -710,7 +707,7 @@ export function CameraStudio({
                     <CameraOff className="h-7 w-7 text-rose-400" />
                   </div>
                   <h3 className="mt-3 text-base font-semibold">
-                    {permissionDenied ? "Oops! We need a peek at your smile" : "Camera Unavailable"}
+                    {permissionDenied ? "Camera Access Required" : "Camera Unavailable"}
                   </h3>
                   <p className="mt-1 max-w-xs text-xs leading-relaxed text-neutral-300">
                     {error}
@@ -900,13 +897,9 @@ export function CameraStudio({
           className="relative flex h-[78px] w-[78px] items-center justify-center rounded-full border-[4px] border-neutral-900/80 p-1.5 shadow-apple-md transition disabled:opacity-45 dark:border-white"
         >
           <span
-            className="h-full w-full rounded-full transition-transform"
+            className="h-full w-full rounded-full bg-white transition-transform"
             style={{
-              background:
-                mode === "couple"
-                  ? `linear-gradient(135deg, ${theme.palette.primary}, ${theme.palette.secondary})`
-                  : "#FFFFFF",
-              boxShadow: "inset 0 2px 5px rgba(0,0,0,0.18)",
+              boxShadow: "inset 0 1px 3px rgba(0,0,0,0.16)",
             }}
           />
         </motion.button>
